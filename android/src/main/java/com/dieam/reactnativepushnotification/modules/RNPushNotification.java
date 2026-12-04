@@ -96,7 +96,9 @@ public class RNPushNotification extends ReactContextBaseJavaModule implements Ac
             }
         }
 
-        if(null != bundle && !bundle.getBoolean("foreground", false) && !bundle.containsKey("userInteraction")) {
+        // A bundle extracted from an intent always originates from a user tap,
+        // this is the single place where userInteraction is set.
+        if(null != bundle) {
           bundle.putBoolean("userInteraction", true);
         }
 

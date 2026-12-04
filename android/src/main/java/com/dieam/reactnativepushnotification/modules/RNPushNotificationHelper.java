@@ -413,8 +413,12 @@ public class RNPushNotificationHelper {
 
             Intent intent = new Intent(context, intentClass);
             intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            bundle.putBoolean("foreground", this.isApplicationInForeground());
-            bundle.putBoolean("userInteraction", true);
+            // Local notifications never pass through RNReceivedMessageHandler, so record
+            // their arrival-time foreground state here. Remote notifications already carry
+            // the receive-time value and must keep it.
+            if (!bundle.containsKey("foreground")) {
+                bundle.putBoolean("foreground", this.isApplicationInForeground());
+            }
             intent.putExtra("notification", bundle);
 
             // Add message_id to intent so react-native-firebase/messaging can identify it

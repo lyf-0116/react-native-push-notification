@@ -7,6 +7,16 @@
 import { AppState, Platform } from 'react-native';
 import { component } from './component';
 
+// The same notification can surface twice (popInitialNotification and the live
+// event); within this window it is only reported once.
+const DEDUPLICATION_WINDOW_MS = 10000;
+
+// iOS reports userInteraction as 1/0 inside getData(), Android as a top-level
+// boolean. This is the single place where both shapes are normalized.
+const normalizeUserInteraction = function(userInteraction) {
+  return userInteraction === true || userInteraction === 1 || userInteraction === '1' || userInteraction === 'true';
+};
+
 const Notifications = {
   handler: component,
   onRegister: false,
@@ -18,6 +28,8 @@ const Notifications = {
   isPopInitialNotification: false,
 
   isPermissionsRequestPending: false,
+
+  _deliveredNotifications: {},
 
   permissions: {
     alert: true,
@@ -103,7 +115,7 @@ Notifications.configure = function(options) {
         
         this.isPopInitialNotification = true;
         
-        if (!firstNotification || false === firstNotification.userInteraction) {
+        if (!firstNotification || !firstNotification.userInteraction) {
           return;
         }
         
@@ -373,7 +385,7 @@ Notifications._transformNotificationObject = function(data, isFromBackground = n
     _notification = {
       id: notifData?.id,
       foreground: !isFromBackground,
-      userInteraction: notifData?.userInteraction === 1 || false,
+      userInteraction: normalizeUserInteraction(notifData?.userInteraction),
       message: data.getMessage(),
       data: notifData,
       badge: data.getBadgeCount(),
@@ -396,6 +408,8 @@ Notifications._transformNotificationObject = function(data, isFromBackground = n
       finish: () => {},
       ...data,
     };
+
+    _notification.userInteraction = normalizeUserInteraction(_notification.userInteraction);
 
     if ( typeof _notification.data === 'string' ) {
       try {
@@ -426,12 +440,40 @@ Notifications._transformNotificationObject = function(data, isFromBackground = n
   return _notification;
 }
 
+Notifications._isDuplicateNotification = function(notification) {
+  if (!notification || notification.id === undefined || notification.id === null) {
+    return false;
+  }
+
+  const now = Date.now();
+  const key = notification.id + '|' + (notification.userInteraction ? 'click' : 'receive');
+  const deliveredAt = this._deliveredNotifications[key];
+
+  if (deliveredAt !== undefined && now - deliveredAt < DEDUPLICATION_WINDOW_MS) {
+    return true;
+  }
+
+  this._deliveredNotifications[key] = now;
+
+  for (const storedKey in this._deliveredNotifications) {
+    if (now - this._deliveredNotifications[storedKey] >= DEDUPLICATION_WINDOW_MS) {
+      delete this._deliveredNotifications[storedKey];
+    }
+  }
+
+  return false;
+};
+
 Notifications._onNotification = function(data, initialNotification = false) {
   if ( this.onNotification !== false ) {
     let notification = data;
 
     if(!initialNotification) {
       notification = this._transformNotificationObject(data);
+    }
+
+    if(!notification || this._isDuplicateNotification(notification)) {
+      return;
     }
 
     this.onNotification(notification);
